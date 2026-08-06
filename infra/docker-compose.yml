@@ -1,0 +1,111 @@
+version: "3.8"
+
+# Abhee Vaani V2 - Development Docker Compose
+# ============================================
+# Usage: docker compose -f infra/docker-compose.yml up --build
+
+services:
+  # ===========================================================================
+  # APPLICATION SERVICES
+  # ===========================================================================
+  
+  gateway-api:
+    build:
+      context: ..
+      dockerfile: apps/gateway-api/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - APP_ENV=development
+      - REDIS_URL=redis://redis:6379/0
+      - MONGO_URI=mongodb://mongo:27017
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=abhee_vaani
+      - POSTGRES_USER=abhee
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-devpassword}
+    depends_on:
+      - redis
+      - postgres
+      - mongo
+    volumes:
+      - ../apps/gateway-api:/app/apps/gateway-api:ro
+      - ../core:/app/core:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  voice-worker:
+    build:
+      context: ..
+      dockerfile: apps/voice-worker/Dockerfile
+    environment:
+      - APP_ENV=development
+      - REDIS_URL=redis://redis:6379/0
+      - MONGO_URI=mongodb://mongo:27017
+      - LIVEKIT_URL=${LIVEKIT_URL:-}
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY:-}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET:-}
+      - SONIOX_API_KEY=${SONIOX_API_KEY:-}
+      - CARTESIA_API_KEY=${CARTESIA_API_KEY:-}
+    depends_on:
+      - redis
+      - mongo
+      - gateway-api
+    volumes:
+      - ../apps/voice-worker:/app/apps/voice-worker:ro
+      - ../core:/app/core:ro
+
+  # ===========================================================================
+  # DATA STORES
+  # ===========================================================================
+  
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=abhee_vaani
+      - POSTGRES_USER=abhee
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-devpassword}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-postgres.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U abhee -d abhee_vaani"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongo:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  redis_data:
+  postgres_data:
+  mongo_data:
